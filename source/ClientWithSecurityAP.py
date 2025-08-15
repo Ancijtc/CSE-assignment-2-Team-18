@@ -96,7 +96,6 @@ def handshake(s):
     return server_cert
 
     
-SEND_DIR = pathlib.Path("send_files_enc")
 
 def convert_int_to_bytes(x):
     return x.to_bytes(8, "big")
@@ -129,47 +128,47 @@ def verification(public_key, sig, databytes):
 def main(args):
     port = int(args[0]) if len(args) > 0 else 4321
     server_address = args[1] if len(args) > 1 else "localhost"
-
+    start_time = time.time()
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.connect((server_address, port))
         print("Connected")
         cert = handshake(s) 
         print("Handshake done.")
 
-        spubkey = cert.public_key()
-        symkey = Fernet.generate_key()
-        esymkey = spubkey.encrypt(
-            symkey,
-            padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None),
-        )
-
-        print("[DEBUG] Sending MODE 4 (encrypted symmetric key)")
-        s.sendall(convert_int_to_bytes(4))
-        s.sendall(convert_int_to_bytes(len(esymkey)))
-        s.sendall(esymkey)
-
-        cipher = Fernet(symkey)  
 
         while True:
-            filename = input("Enter a filename to send (enter -1 to exit):").strip()
+            filename = input(
+                "Enter a filename to send (enter -1 to exit):"
+            ).strip()
+
             while filename != "-1" and (not pathlib.Path(filename).is_file()):
                 filename = input("Invalid filename. Please try again:").strip()
+
             if filename == "-1":
                 s.sendall(convert_int_to_bytes(2))
                 break
 
-            filename_bytes = bytes(filename, "utf8")
+            filename_bytes = bytes(filename, encoding="utf8")
+
+            # Send the filename
             s.sendall(convert_int_to_bytes(0))
             s.sendall(convert_int_to_bytes(len(filename_bytes)))
             s.sendall(filename_bytes)
 
-            with open(SEND_DIR / filename, "rb") as fp:
+            # Send the file
+            with open(filename, mode="rb") as fp:
                 data = fp.read()
-            edata = cipher.encrypt(data)
+                s.sendall(convert_int_to_bytes(1))
+                s.sendall(convert_int_to_bytes(len(data)))
+                s.sendall(data)
 
-            s.sendall(convert_int_to_bytes(1))
-            s.sendall(convert_int_to_bytes(len(edata)))
-            s.sendall(edata)
+        # Close the connection
+        s.sendall(convert_int_to_bytes(2))
+        print("Closing connection...")
+
+    end_time = time.time()
+    print(f"Program took {end_time - start_time}s to run.")
+
 
 if __name__ == "__main__":
     main(sys.argv[1:])

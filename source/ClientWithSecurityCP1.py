@@ -98,7 +98,7 @@ def handshake(s):
     return server_cert
 
     
-SEND_DIR = pathlib.Path("send_files_enc")
+
 
 def convert_int_to_bytes(x):
     return x.to_bytes(8, "big")
@@ -131,7 +131,7 @@ def verification(public_key, sig, databytes):
 def main(args):
     port = int(args[0]) if len(args) > 0 else 4321
     address = args[1] if len(args) > 1 else "localhost"
-
+    start_time = time.time()
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.connect((address, port))
@@ -140,32 +140,43 @@ def main(args):
             cert = handshake(s)
             server_public_key = cert.public_key()
 
-            filename = input("Enter filename to upload: ")
-            s.sendall((0).to_bytes(8, "big"))
-            s.sendall(len(filename.encode()).to_bytes(8, "big"))
-            s.sendall(filename.encode())
+            while True:
+                filename = input("Enter a filename to send (enter -1 to exit):").strip()
+                while filename != "-1" and (not pathlib.Path(filename).is_file()):
+                    filename = input("Invalid filename. Please try again:").strip()
+                if filename == "-1":
+                    s.sendall(convert_int_to_bytes(2))
+                    break
+                filename_bytes = bytes(filename, encoding="utf8")
+                s.sendall(convert_int_to_bytes(0))
+                s.sendall(convert_int_to_bytes(len(filename_bytes)))
+                s.sendall(filename_bytes)
+                with open(filename, "rb") as f:
+                    file_data = f.read()
 
-            with open(filename, "rb") as f:
-                file_data = f.read()
+                encrypted_chunks = []
+                for i in range(0, len(file_data), MAX_CHUNK_SIZE):
+                    chunk = file_data[i : i + MAX_CHUNK_SIZE]
+                    encrypted_chunk = server_public_key.encrypt(
+                        chunk,
+                        padding.PKCS1v15()
+                    )
+                    encrypted_chunks.append(encrypted_chunk)
 
-            encrypted_chunks = []
-            for i in range(0, len(file_data), MAX_CHUNK_SIZE):
-                chunk = file_data[i : i + MAX_CHUNK_SIZE]
-                encrypted_chunk = server_public_key.encrypt(
-                    chunk,
-                    padding.PKCS1v15()
-                )
-                encrypted_chunks.append(encrypted_chunk)
+                    encrypted_file = b"".join(encrypted_chunks)
 
-            encrypted_file = b"".join(encrypted_chunks)
-
-            print("[DEBUG] Sending encrypted file data")
-            s.sendall((1).to_bytes(8, "big"))
-            s.sendall(len(encrypted_file).to_bytes(8, "big"))
-            s.sendall(encrypted_file)
-            print("[DEBUG] Finished sending encrypted file data")
+                print("[DEBUG] Sending encrypted file data")
+                s.sendall((1).to_bytes(8, "big"))
+                s.sendall(len(encrypted_file).to_bytes(8, "big"))
+                s.sendall(encrypted_file)
+                print("[DEBUG] Finished sending encrypted file data")
 
             s.sendall((2).to_bytes(8, "big"))
+            print("Closing connection...")
+
+            end_time = time.time()
+            print(f"Program took {end_time - start_time}s to run.")
+
     except Exception as e:
         print(e)
 

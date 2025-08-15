@@ -1,4 +1,4 @@
-import pathlib
+
 import socket
 import sys
 import time
@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.backends import default_backend
 cipher = None
-RECV_DIR = pathlib.Path("recv_files")
+
 def send(s, data: bytes):
     s.sendall(len(data).to_bytes(8, "big"))
     s.sendall(data)
@@ -98,7 +98,7 @@ def read_bytes(socket, length):
 def main(args):
     port = int(args[0]) if len(args) > 0 else 4321
     address = args[1] if len(args) > 1 else "localhost"
-    RECV_DIR.mkdir(exist_ok=True)
+
 
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

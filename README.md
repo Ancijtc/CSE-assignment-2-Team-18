@@ -51,12 +51,18 @@ In two separate shell sessions, run (assuming you're in root project directory):
 
 ```
 python3 source/ServerWithoutSecurity.py
+python3 source/ServerWithSecurityAP.py
+python3 source/ServerWithSecurityCP1.py
+python3 source/ServerWithSecurityCP2.py
 ```
 
 and:
 
 ```
 python3 source/ClientWithoutSecurity.py
+python3 source/ClientWithSecurityAP.py
+python3 source/ClientWithSecurityCP1.py
+python3 source/ClientWithSecurityCP2.py
 ```
 
 ### Using different machines

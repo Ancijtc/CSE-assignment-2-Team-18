@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.backends import default_backend
 cipher = None
-RECV_DIR = pathlib.Path("recv_files")
+
 def send(s, data: bytes):
     s.sendall(len(data).to_bytes(8, "big"))
     s.sendall(data)
@@ -30,6 +30,7 @@ def getdata():
 def handle_handshake(client_socket, cert, private_key):
     print("[DEBUG] MODE 3: Authentication handshake starting")
     
+    # First handshake message
     auth_len = convert_bytes_to_int(read_bytes(client_socket, 8))
     print(f"[DEBUG] Received auth message length: {auth_len}")
     auth_msg = read_bytes(client_socket, auth_len)
@@ -96,9 +97,9 @@ def read_bytes(socket, length):
 
 
 def main(args):
+    global cipher
     port = int(args[0]) if len(args) > 0 else 4321
     address = args[1] if len(args) > 1 else "localhost"
-    RECV_DIR.mkdir(exist_ok=True)
 
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -111,8 +112,6 @@ def main(args):
             with client_socket:
                 filename = None
                 cert, private_key = getdata()
-                global cipher
-                cipher = None
                 while True:
                     print("Waiting to read MODE from client...")
                     mode_bytes = read_bytes(client_socket, 8)
@@ -138,22 +137,19 @@ def main(args):
                             )
                             file_data = read_bytes(client_socket, file_len)
                             # print(file_data)
-                            print("[DEBUG] Decrypting file chunk with Fernet cipher...")
-
-                            if cipher is None:
-                                print("[ERROR] Fernet cipher not initialized!")
-                                break
-
-                            decrypted_data = cipher.decrypt(file_data)
+                            if cipher:
+                                print("[DEBUG] Decrypting file chunk...")
+                                file_data = cipher.decrypt(file_data)
 
                             filename = "recv_" + filename.split("/")[-1]
 
+                            # Write the file with 'recv_' prefix
                             with open(
                                 f"recv_files/{filename}", mode="ab"
                             ) as fp:
-                                fp.write(decrypted_data)
+                                fp.write(file_data)
                             print(
-                                f"Finished receiving and decrypting file in {(time.time() - start_time)}s!"
+                                f"Finished receiving file in {(time.time() - start_time)}s!"
                             )
                         case 2:
                             # Close the connection
@@ -163,14 +159,21 @@ def main(args):
                             break
                         case 3:
                             handle_handshake(client_socket, cert, private_key)
-                        case 4:
-                            encrypted_key_len = convert_bytes_to_int(read_bytes(client_socket, 8))
-                            encrypted_key = read_bytes(client_socket, encrypted_key_len)
-                            fernet_key = private_key.decrypt(
-                                encrypted_key,
-                                padding.PKCS1v15()
+                        case 4:                     
+                            print("[DEBUG] MODE 4: receiving encrypted symmetric key")
+                            esym_len = convert_bytes_to_int(read_bytes(client_socket, 8))
+                            esym = read_bytes(client_socket, esym_len)
+                            symkey = private_key.decrypt(
+                                esym,
+                                padding.OAEP(
+                                    mgf=padding.MGF1(hashes.SHA256()),
+                                    algorithm=hashes.SHA256(),
+                                    label=None
+                                )
                             )
-                            cipher = Fernet(fernet_key)
+                            cipher = Fernet(symkey)
+                            print("[DEBUG] Symmetric key received and decrypted; ready for file transfers")
+
 
 
     except Exception as e:

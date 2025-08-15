@@ -13,22 +13,6 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.backends import default_backend
 
-MAX_CHUNK_SIZE = 1024  
-
-def convert_int_to_bytes(x):
-    return x.to_bytes(8, "big")
-
-def read_bytes(sock, length):
-    buf = []
-    r = 0
-    while r < length:
-        data = sock.recv(min(length - r, 1024))
-        if not data:
-            raise Exception("Socket connection broken")
-        buf.append(data)
-        r += len(data)
-    return b"".join(buf)
-
 def handshake(s):
     mode = 3
     print(f"[DEBUG] Sending MODE {mode} to server")
@@ -111,57 +95,87 @@ def handshake(s):
 
     return server_cert
 
+    
+
+def convert_int_to_bytes(x):
+    return x.to_bytes(8, "big")
+
+def read_bytes(sock, length):
+    buf = []
+    r = 0
+    while r < length:
+        data = sock.recv(min(length - r, 1024))
+        if not data:
+            raise Exception("Socket connection broken")
+        buf.append(data)
+        r += len(data)
+    return b"".join(buf)
+
+def receive_bytes_with_length(s):
+    length_bytes = read_bytes(s, 8)
+    length = int.from_bytes(length_bytes, "big")
+    return read_bytes(s, length)
+
+
+def verification(public_key, sig, databytes):
+    try:
+        public_key.verify(sig, databytes, padding.PKCS1v15(), hashes.SHA256())
+        print("Verification Succeeds")
+    except:
+        print("Verification Fails")
+        exit()
+
 def main(args):
     port = int(args[0]) if len(args) > 0 else 4321
-    address = args[1] if len(args) > 1 else "localhost"
+    server_address = args[1] if len(args) > 1 else "localhost"
+    start_time = time.time()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.connect((server_address, port))
+        print("Connected")
+        cert = handshake(s) 
+        print("Handshake done.")
 
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.connect((address, port))
-            print(f"Connected to server at {address}:{port}")
+        spubkey = cert.public_key()
+        symkey = Fernet.generate_key()
+        esymkey = spubkey.encrypt(
+            symkey,
+            padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None),
+        )
 
-            cert = handshake(s)
-            server_public_key = cert.public_key()
+        print("[DEBUG] Sending MODE 4 (encrypted symmetric key)")
+        s.sendall(convert_int_to_bytes(4))
+        s.sendall(convert_int_to_bytes(len(esymkey)))
+        s.sendall(esymkey)
 
-            filename = input("Enter filename to upload: ")
-            s.sendall((0).to_bytes(8, "big"))
-            s.sendall(len(filename.encode()).to_bytes(8, "big"))
-            s.sendall(filename.encode())
+        cipher = Fernet(symkey)  
 
-            fernet_key = Fernet.generate_key()
-            print("[DEBUG] Generated Fernet key")
+        while True:
+            filename = input("Enter a filename to send (enter -1 to exit):").strip()
+            while filename != "-1" and (not pathlib.Path(filename).is_file()):
+                filename = input("Invalid filename. Please try again:").strip()
+            if filename == "-1":
+                s.sendall(convert_int_to_bytes(2))
+                break
 
-            encrypted_key = server_public_key.encrypt(
-                fernet_key,
-                padding.PKCS1v15()
-            )
-            s.sendall((4).to_bytes(8, "big"))
-            s.sendall(len(encrypted_key).to_bytes(8, "big"))
-            s.sendall(encrypted_key)
-            print("[DEBUG] Sent encrypted Fernet key")
+            filename_bytes = bytes(filename, encoding="utf8")
+            s.sendall(convert_int_to_bytes(0))
+            s.sendall(convert_int_to_bytes(len(filename_bytes)))
+            s.sendall(filename_bytes)
 
-            cipher = Fernet(fernet_key)
+            with open(filename, "rb") as fp:
+                data = fp.read()
+            edata = cipher.encrypt(data)
 
-            with open(filename, "rb") as f:
-                file_data = f.read()
-
-            encrypted_chunks = []
-            for i in range(0, len(file_data), MAX_CHUNK_SIZE):
-                chunk = file_data[i : i + MAX_CHUNK_SIZE]
-                encrypted_chunk = cipher.encrypt(chunk)
-                encrypted_chunks.append(encrypted_chunk)
-
-            encrypted_file = b"".join(encrypted_chunks)
-
-            print("[DEBUG] Sending encrypted file data")
-            s.sendall((1).to_bytes(8, "big"))
-            s.sendall(len(encrypted_file).to_bytes(8, "big"))
-            s.sendall(encrypted_file)
-            print("[DEBUG] Finished sending encrypted file data")
-
-            s.sendall((2).to_bytes(8, "big"))
-    except Exception as e:
-        print(e)
+            s.sendall(convert_int_to_bytes(1))
+            s.sendall(convert_int_to_bytes(len(edata)))
+            s.sendall(edata)
+            
+        # Close the connection
+        s.sendall(convert_int_to_bytes(2))
+        print("Closing connection...")
+        
+    end_time = time.time()
+    print(f"Program took {end_time - start_time}s to run.")
 
 if __name__ == "__main__":
     main(sys.argv[1:])

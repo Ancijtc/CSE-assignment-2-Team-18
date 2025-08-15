@@ -16,6 +16,8 @@ key = rsa.generate_private_key(
     key_size=1024,
 )
 
+pubkey = key.public_key()
+
 # Write our private key to disk for safe keeping
 with open(suffix + "_private_key.pem", "wb") as f:
     f.write(
